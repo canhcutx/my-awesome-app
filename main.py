@@ -156,7 +156,7 @@ async def connect_loop():
         try:
             print("🔄 Đang kết nối Gateway bằng User Token...", flush=True)
             # discord.py-self dùng bot=False cho tài khoản cá nhân
-            await client.start(TOKEN, bot=False)
+            await client.start(TOKEN)
         except discord.errors.HTTPException as e:
             if e.status == 429:
                 print(f"⚠️ Dính 429 Rate Limit! Tự động chờ {delay}s để thử lại...", flush=True)
