@@ -37,7 +37,6 @@ if SINGLE_SOURCE_ID and SINGLE_WEBHOOK:
 
 MESSAGE_MAP = {}
 
-# Selfbot khởi tạo trực tiếp không dùng Intents
 client = discord.Client()
 
 HEADERS = {
@@ -48,16 +47,38 @@ HEADERS = {
 async def on_ready():
     print("========================================", flush=True)
     print(f"✅ Selfbot Mirror ONLINE: {client.user}", flush=True)
-    print(f"📌 Đang theo dõi các kênh: {list(CHANNEL_MAP.keys())}", flush=True)
+    print(f"📌 Danh sách kênh đăng ký theo dõi: {list(CHANNEL_MAP.keys())}", flush=True)
     print("========================================", flush=True)
+
+    # Kích hoạt lắng nghe (Subscribe) cho từng kênh để ép Gateway đẩy sự kiện MESSAGE_CREATE
+    for ch_id in CHANNEL_MAP.keys():
+        try:
+            channel = client.get_channel(ch_id) or await client.fetch_channel(ch_id)
+            if channel:
+                # Đọc 1 tin nhắn cuối cùng để báo hiệu tài khoản đang mở tab kênh này
+                async for _ in channel.history(limit=1):
+                    pass
+                print(f"🟢 Đã kích hoạt theo dõi luồng tin kênh: #{channel.name} ({ch_id})", flush=True)
+            else:
+                print(f"⚠️ Không tìm thấy kênh ID: {ch_id}", flush=True)
+        except Exception as e:
+            print(f"⚠️ Không thể sub kênh {ch_id}: {e}", flush=True)
+    print("🚀 Đã sẵn sàng bắt mọi tin nhắn mới!", flush=True)
 
 @client.event
 async def on_message(message):
-    # Bỏ qua tin do chính nick này gửi và kênh không nằm trong danh sách
-    if message.author.id == client.user.id or message.channel.id not in CHANNEL_MAP:
+    # In thông báo mỗi khi có bất kỳ tin nào đi vào client để debug
+    if message.channel.id in CHANNEL_MAP:
+        print(f"📩 Bắt được tin mới tại kênh [{message.channel.id}] từ [{message.author.name}#{message.author.discriminator}] (ID: {message.author.id})", flush=True)
+
+    # Kiểm tra điều kiện bỏ qua
+    if message.channel.id not in CHANNEL_MAP:
         return
 
-    print(f"📩 Nhận tin từ [{message.channel.id}] | Tác giả: {message.author.display_name}", flush=True)
+    # Tránh lặp vô tận nếu chính nick selfbot này gửi
+    if message.author.id == client.user.id:
+        print(f"⏭️ Bỏ qua tin nhắn do chính bạn gửi ({client.user.name})", flush=True)
+        return
 
     webhook_url = CHANNEL_MAP[message.channel.id]
     content = message.content or ""
@@ -87,17 +108,17 @@ async def on_message(message):
                         "webhook_url": webhook_url.split("?")[0],
                         "webhook_msg_id": wh_msg_id
                     }
-                print(f"🚀 Forward thành công Msg ID: {message.id} -> Webhook Msg ID: {wh_msg_id}", flush=True)
+                print(f"🚀 Đã chuyển tiếp Msg ID {message.id} -> Webhook Msg ID {wh_msg_id}", flush=True)
             except Exception:
-                print(f"🚀 Forward thành công (Status {resp.status_code})", flush=True)
+                print(f"🚀 Đã chuyển tiếp tin nhắn thành công (HTTP {resp.status_code})", flush=True)
         else:
-            print(f"❌ Webhook lỗi {resp.status_code}: {resp.text[:150]}", flush=True)
+            print(f"❌ Webhook trả mã lỗi {resp.status_code}: {resp.text[:150]}", flush=True)
     except Exception as e:
         print(f"❌ Lỗi gửi Webhook: {e}", flush=True)
 
 @client.event
 async def on_message_edit(before, after):
-    if after.author.id == client.user.id or after.channel.id not in CHANNEL_MAP:
+    if after.channel.id not in CHANNEL_MAP or after.author.id == client.user.id:
         return
 
     if after.id not in MESSAGE_MAP:
@@ -119,7 +140,7 @@ async def on_message_edit(before, after):
         edit_url = f"{webhook_url}/messages/{webhook_msg_id}"
         resp = requests.patch(edit_url, json={"content": new_content}, headers=HEADERS, timeout=10)
         if resp.status_code == 200:
-            print(f"✏️ Đã đồng bộ tin sửa ID {after.id}", flush=True)
+            print(f"✏️ Đã đồng bộ sửa tin ID {after.id}", flush=True)
         else:
             print(f"❌ Lỗi sửa Webhook ({resp.status_code}): {resp.text[:150]}", flush=True)
     except Exception as e:
@@ -128,15 +149,15 @@ async def on_message_edit(before, after):
 @client.event
 async def on_message_delete(message):
     if message.channel.id in CHANNEL_MAP:
-        print(f"🛡️ Tin ID {message.id} đã xóa ở kênh gốc nhưng được giữ lại trên Webhook.", flush=True)
+        print(f"🛡️ Tin ID {message.id} bị xóa ở kênh gốc, đã được lưu giữ trên Webhook.", flush=True)
 
-# HTTP server giữ Render không ngủ
+# Keep-alive web server
 class PingHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.send_header("Content-type", "text/plain; charset=utf-8")
         self.end_headers()
-        self.wfile.write(b"Selfbot is running 24/7!")
+        self.wfile.write(b"Selfbot is active 24/7!")
 
     def do_HEAD(self):
         self.send_response(200)
@@ -155,7 +176,6 @@ async def connect_loop():
     while True:
         try:
             print("🔄 Đang kết nối Gateway bằng User Token...", flush=True)
-            # discord.py-self dùng bot=False cho tài khoản cá nhân
             await client.start(TOKEN)
         except discord.errors.HTTPException as e:
             if e.status == 429:
@@ -166,7 +186,7 @@ async def connect_loop():
                 print(f"❌ Lỗi HTTP Discord ({e.status}): {e}", flush=True)
                 await asyncio.sleep(10)
         except discord.errors.LoginFailure as e:
-            print(f"❌ Lỗi: Token tài khoản cá nhân không hợp lệ hoặc đã bị Discord reset ({e})", flush=True)
+            print(f"❌ Lỗi: Token tài khoản cá nhân không hợp lệ ({e})", flush=True)
             await asyncio.sleep(30)
         except Exception as e:
             print(f"❌ Lỗi kết nối: {e}", flush=True)
@@ -175,7 +195,7 @@ async def connect_loop():
 if __name__ == "__main__":
     threading.Thread(target=run_http_server, daemon=True).start()
     if not TOKEN:
-        print("❌ LỖI: Biến DISCORD_TOKEN hoặc TOKEN đang để trống trên Render!", flush=True)
+        print("❌ LỖI: Biến TOKEN đang để trống!", flush=True)
     else:
         try:
             asyncio.run(connect_loop())
